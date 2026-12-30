@@ -12,12 +12,18 @@ namespace CraftZeroExtension
     internal sealed class NativeInference : IDisposable
     {
         internal const string CatalogFile = "raphael_catalog.json";
+        internal const string TraceClient = "CraftZeroActExt";
+        internal const int TraceDefaultKeep = 50;
+        internal const int TraceMaxKeep = 1000;
 
         private readonly object _lock = new object();
         private readonly string _directory;
         private Task _tail = Task.CompletedTask;
         private Inference _engine;
         private string _model;
+        private (string Directory, int Keep) _traced;
+        private volatile string _traceDirectory;
+        private volatile int _traceKeep = TraceDefaultKeep;
         private volatile bool _closed;
 
         // ACT loads plugins from a byte array (Assembly.Location is empty), so the
@@ -25,6 +31,21 @@ namespace CraftZeroExtension
         public NativeInference(string directory)
         {
             _directory = string.IsNullOrEmpty(directory) ? AppDomain.CurrentDomain.BaseDirectory : directory;
+        }
+
+        // Null turns the solve trace off. While on, the core library writes one replayable file per
+        // craft and resets the engine at each new craft. Applies from the next request.
+        public string TraceDirectory
+        {
+            get => _traceDirectory;
+            set => _traceDirectory = value;
+        }
+
+        // Most trace files to keep, including the current one. Applies when the next file starts.
+        public int TraceKeep
+        {
+            get => _traceKeep;
+            set => _traceKeep = Math.Max(1, Math.Min(TraceMaxKeep, value));
         }
 
         public Task<JObject> RunAsync(string operation, JObject payload)
@@ -59,8 +80,19 @@ namespace CraftZeroExtension
                 case "lookup":
                     return JObject.Parse(_engine.LookupJson(payload));
                 default:
+                    ApplyTrace();
                     return JObject.Parse(_engine.AdviseJson(payload));
             }
+        }
+
+        // Worker only. The core library keeps the open file while only the limit changes.
+        private void ApplyTrace()
+        {
+            var dir = _traceDirectory;
+            var wanted = (dir, dir == null ? 0 : _traceKeep);
+            if (wanted == _traced) return;
+            _engine.Trace(dir, (uint)wanted.Item2, TraceClient);
+            _traced = wanted;
         }
 
         // The weights, catalog and native library ship next to the plugin assembly.
@@ -79,6 +111,7 @@ namespace CraftZeroExtension
             Inference.LibraryDirectory = dir;
             var engine = Inference.FromOptionsJson(options.ToString(Formatting.None));
             _model = model;
+            _traced = default;
             return engine;
         }
 

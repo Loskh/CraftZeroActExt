@@ -41,14 +41,24 @@ namespace CraftZeroExtension.Helper
         public int WindowX = int.MinValue;
         public int WindowY = int.MinValue;
 
-        private static string FilePath
+        // One .jsonl per craft with every request and answer, for reproducing solver bugs.
+        public bool TraceEnabled = true;
+        public int TraceKeep = NativeInference.TraceDefaultKeep;
+
+        private static string AppRoot =>
+            ActGlobals.oFormActMain?.AppDataFolder?.FullName
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Advanced Combat Tracker");
+
+        private static string FilePath => Path.Combine(AppRoot, "Config", "CraftZeroExtension.config.json");
+
+        public static string TraceDirectory => Path.Combine(AppRoot, "CraftZeroTraces");
+
+        // Push the trace options to the inference worker.
+        public void ApplyTrace(NativeInference native)
         {
-            get
-            {
-                var root = ActGlobals.oFormActMain?.AppDataFolder?.FullName
-                    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Advanced Combat Tracker");
-                return Path.Combine(root, "Config", "CraftZeroExtension.config.json");
-            }
+            if (native == null) return;
+            native.TraceKeep = TraceKeep;
+            native.TraceDirectory = TraceEnabled ? TraceDirectory : null;
         }
 
         public JobProfile GetProfile(int jobId)

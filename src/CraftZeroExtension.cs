@@ -26,6 +26,7 @@ namespace CraftZeroExtension
             {
                 _settings = HelperSettings.Load();
                 _native = new NativeInference(ResolvePluginDirectory());
+                _settings.ApplyTrace(_native);
                 _web = new WebAssets();
                 _events = new CraftEvents(OnCraftEvent, OnLogLine);
                 _advisor = new CraftAdvisor(_events, _native, _web, _settings);
@@ -162,7 +163,62 @@ namespace CraftZeroExtension
             panel.Controls.Add(onlyCrafting);
             panel.Controls.Add(reset);
             panel.Controls.Add(hint);
+            BuildTraceOptions(panel);
             page.Controls.Add(panel);
+        }
+
+        private void BuildTraceOptions(FlowLayoutPanel panel)
+        {
+            var trace = new CheckBox
+            {
+                Text = "记录求解日志（每次制作一个 .jsonl，用于复现求解问题）",
+                AutoSize = true,
+                Checked = _settings.TraceEnabled,
+                Margin = new Padding(3, 16, 3, 3),
+            };
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            var keepLabel = new Label { Text = "最多保留", AutoSize = true, Margin = new Padding(3, 7, 0, 3) };
+            var keep = new NumericUpDown
+            {
+                Minimum = 1,
+                Maximum = NativeInference.TraceMaxKeep,
+                Value = Math.Max(1, Math.Min(NativeInference.TraceMaxKeep, _settings.TraceKeep)),
+                Width = 70,
+            };
+            var keepUnit = new Label { Text = "个文件", AutoSize = true, Margin = new Padding(0, 7, 3, 3) };
+            var open = new Button { Text = "打开日志目录", AutoSize = true };
+            keep.Enabled = trace.Checked;
+            trace.CheckedChanged += (s, e) =>
+            {
+                _settings.TraceEnabled = trace.Checked;
+                keep.Enabled = trace.Checked;
+                _settings.Save();
+                _settings.ApplyTrace(_native);
+            };
+            keep.ValueChanged += (s, e) =>
+            {
+                _settings.TraceKeep = (int)keep.Value;
+                _settings.Save();
+                _settings.ApplyTrace(_native);
+            };
+            open.Click += (s, e) =>
+            {
+                try
+                {
+                    System.IO.Directory.CreateDirectory(HelperSettings.TraceDirectory);
+                    System.Diagnostics.Process.Start(HelperSettings.TraceDirectory)?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Open trace folder failed: {ex.Message}");
+                }
+            };
+            row.Controls.Add(keepLabel);
+            row.Controls.Add(keep);
+            row.Controls.Add(keepUnit);
+            row.Controls.Add(open);
+            panel.Controls.Add(trace);
+            panel.Controls.Add(row);
         }
     }
 }
