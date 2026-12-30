@@ -22,7 +22,7 @@ FFXIV 封包 / PlayerState ──> CraftEvents ──> 悬浮窗 (overlay/)
 需要 Rust 1.85+、.NET SDK 与已安装 OverlayPlugin 的 ACT。默认 CraftZero 源码位于同级目录 `..\CraftZero-Public-release`。
 
 ```powershell
-.\build.ps1 -Model <path>\v2r_xp04_nj025_750.safetensors
+.\build.ps1 -Model <path>\craftzero-v2-1230.safetensors
 # 其他位置：-CraftZeroDir <CraftZero 源码> -ActDir <ACT 目录>
 ```
 
@@ -33,7 +33,7 @@ FFXIV 封包 / PlayerState ──> CraftEvents ──> 悬浮窗 (overlay/)
 1. 将 `dist/CraftZeroExtension` 整个目录放到 ACT 插件目录，在 ACT 中添加 `CraftZeroExtension.dll`。目录内须包含：
    - `CraftZeroExtension.dll`
    - `craftzero_inference.dll`
-   - `v2r_xp04_nj025_750.safetensors`（SHA-256 `85d39c1248aabb06b3ed2070ac28c2e38992fde944228744ec11b7f2340b602d`）
+   - `craftzero-v2-1230.safetensors`（SHA-256 `85d39c1248aabb06b3ed2070ac28c2e38992fde944228744ec11b7f2340b602d`）
    - `raphael_catalog.json`（配方查询）
 2. 在 OverlayPlugin 中新建悬浮窗，地址填 `overlay/index.html` 的本地文件地址，例如 `file:///D:/ACT/Plugins/CraftZeroExtension/overlay/index.html`。
 3. 悬浮窗状态栏显示 `DLL: 在线` 即可使用。

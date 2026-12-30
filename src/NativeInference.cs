@@ -13,7 +13,7 @@ namespace CraftZeroExtension
     // on a worker, with a bounded number of outstanding results for disconnected overlays.
     internal sealed class NativeInference : IDisposable
     {
-        internal const string ModelFile = "v2r_xp04_nj025_750.safetensors";
+        internal const string ModelFile = "craftzero-v2-1230.safetensors";
         internal const string CatalogFile = "raphael_catalog.json";
 
         private readonly Dictionary<string, Task<JObject>> _pending = new Dictionary<string, Task<JObject>>();
