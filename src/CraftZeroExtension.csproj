@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DisableImplicitNamespaceImports>true</DisableImplicitNamespaceImports>
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+    <Version>1.1.1</Version>
+    <AssemblyName>CraftZeroExtension</AssemblyName>
+    <RootNamespace>CraftZeroExtension</RootNamespace>
+    <ActDir Condition="'$(ActDir)' == ''">D:\Games\FFXIV_Utils\ACT</ActDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../inference/bindings/CraftZero.cs" Link="CraftZero.cs" />
+    <Compile Include="../inference/bindings/ModelUpdates.cs" Link="ModelUpdates.cs" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="Advanced Combat Tracker">
+      <HintPath>$(ActDir)\DLibs\Advanced Combat Tracker.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="OverlayPlugin.Common">
+      <HintPath>$(ActDir)\Plugins\ACT.OverlayPlugin\libs\OverlayPlugin.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="OverlayPlugin.Core">
+      <HintPath>$(ActDir)\Plugins\ACT.OverlayPlugin\libs\OverlayPlugin.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(ActDir)\Plugins\ACT.OverlayPlugin\libs\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+</Project>
