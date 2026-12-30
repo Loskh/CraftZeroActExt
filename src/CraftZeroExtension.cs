@@ -3,6 +3,7 @@ using CraftZeroExtension.Events;
 using CraftZeroExtension.Helper;
 using System;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 
 namespace CraftZeroExtension
@@ -24,7 +25,7 @@ namespace CraftZeroExtension
             try
             {
                 _settings = HelperSettings.Load();
-                _native = new NativeInference();
+                _native = new NativeInference(ResolvePluginDirectory());
                 _web = new WebAssets();
                 _events = new CraftEvents(OnCraftEvent, OnLogLine);
                 _advisor = new CraftAdvisor(_events, _native, _web, _settings);
@@ -41,6 +42,32 @@ namespace CraftZeroExtension
                 Log.Error($"Init failed: {ex}");
                 pluginStatusText.Text = $"Init failed: {ex.Message}";
             }
+        }
+
+        // ACT loads plugins from a byte array, so Assembly.Location is empty.
+        // Resolve the plugin folder from ACT's plugin list instead.
+        private string ResolvePluginDirectory()
+        {
+            try
+            {
+                var plugins = ActGlobals.oFormActMain?.ActPlugins;
+                if (plugins != null)
+                {
+                    foreach (var plugin in plugins)
+                    {
+                        if (plugin != null && ReferenceEquals(plugin.pluginObj, this) && plugin.pluginFile != null)
+                            return Path.GetDirectoryName(plugin.pluginFile.FullName);
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to the assembly location when ACT is not fully initialized.
+            }
+            var location = typeof(CraftZeroExtension).Assembly.Location;
+            if (!string.IsNullOrEmpty(location))
+                return Path.GetDirectoryName(location);
+            return AppDomain.CurrentDomain.BaseDirectory;
         }
 
         public void DeInitPlugin()

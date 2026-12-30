@@ -14,10 +14,18 @@ namespace CraftZeroExtension
         internal const string CatalogFile = "raphael_catalog.json";
 
         private readonly object _lock = new object();
+        private readonly string _directory;
         private Task _tail = Task.CompletedTask;
         private Inference _engine;
         private string _model;
         private volatile bool _closed;
+
+        // ACT loads plugins from a byte array (Assembly.Location is empty), so the
+        // plugin folder must be supplied by the caller.
+        public NativeInference(string directory)
+        {
+            _directory = string.IsNullOrEmpty(directory) ? AppDomain.CurrentDomain.BaseDirectory : directory;
+        }
 
         public Task<JObject> RunAsync(string operation, JObject payload)
         {
@@ -58,7 +66,7 @@ namespace CraftZeroExtension
         // The weights, catalog and native library ship next to the plugin assembly.
         private Inference Create()
         {
-            var dir = Path.GetDirectoryName(typeof(NativeInference).Assembly.Location);
+            var dir = _directory;
             // Exactly one weights file ships with the plugin; its name is not fixed.
             var models = Directory.GetFiles(dir, "*.safetensors");
             if (models.Length != 1)
@@ -68,6 +76,7 @@ namespace CraftZeroExtension
             var options = new JObject { ["model"] = model, ["table_free"] = true };
             var catalog = Path.Combine(dir, CatalogFile);
             if (File.Exists(catalog)) options["catalog"] = catalog;
+            Inference.LibraryDirectory = dir;
             var engine = Inference.FromOptionsJson(options.ToString(Formatting.None));
             _model = model;
             return engine;
