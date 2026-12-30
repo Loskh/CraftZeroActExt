@@ -43,7 +43,7 @@ namespace CraftZeroExtension.Helper
 
         // One .jsonl per craft with every request and answer, for reproducing solver bugs.
         public bool TraceEnabled = true;
-        public int TraceKeep = SolveTrace.DefaultKeep;
+        public int TraceKeep = NativeInference.TraceDefaultKeep;
 
         private static string AppRoot =>
             ActGlobals.oFormActMain?.AppDataFolder?.FullName

@@ -181,8 +181,8 @@ namespace CraftZeroExtension
             var keep = new NumericUpDown
             {
                 Minimum = 1,
-                Maximum = SolveTrace.MaxKeep,
-                Value = Math.Max(1, Math.Min(SolveTrace.MaxKeep, _settings.TraceKeep)),
+                Maximum = NativeInference.TraceMaxKeep,
+                Value = Math.Max(1, Math.Min(NativeInference.TraceMaxKeep, _settings.TraceKeep)),
                 Width = 70,
             };
             var keepUnit = new Label { Text = "个文件", AutoSize = true, Margin = new Padding(0, 7, 3, 3) };
