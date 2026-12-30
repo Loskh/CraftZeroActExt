@@ -21,18 +21,13 @@
       <HintPath>$(ActDir)\DLibs\Advanced Combat Tracker.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="OverlayPlugin.Common">
-      <HintPath>$(ActDir)\Plugins\ACT.OverlayPlugin\libs\OverlayPlugin.Common.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="OverlayPlugin.Core">
-      <HintPath>$(ActDir)\Plugins\ACT.OverlayPlugin\libs\OverlayPlugin.Core.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
+    <!-- ACT ships Newtonsoft.Json in DLibs and loads it for every plugin. -->
     <Reference Include="Newtonsoft.Json">
-      <HintPath>$(ActDir)\Plugins\ACT.OverlayPlugin\libs\Newtonsoft.Json.dll</HintPath>
+      <HintPath>$(ActDir)\DLibs\Newtonsoft.Json.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 

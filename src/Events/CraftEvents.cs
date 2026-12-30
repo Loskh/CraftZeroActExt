@@ -17,7 +17,8 @@ namespace CraftZeroExtension.Events
         private const int MinPayloadSize = 0x2C; // >= 28B header + 4 * u32 params
         private const int MaxStoredEvents = 10;
 
-        private readonly EventSource _ce;
+        private readonly Action<CraftZeroEvent> _onEvent;
+        private readonly Action<string[]> _onLogLine;
         private readonly object _stateLock = new object();
         private readonly object _statsLock = new object();
         private readonly byte[] _playerBuf = new byte[0x400];
@@ -27,9 +28,12 @@ namespace CraftZeroExtension.Events
         private object _dataSubscription;
         private EventInfo _networkReceivedEvent;
         private Delegate _networkReceivedDelegate;
+        private EventInfo _parsedLogLineEvent;
+        private Delegate _parsedLogLineDelegate;
         private bool _subscribed;
 
         // Cached reflection handles for zero-offset PlayerState reading via FFXIV_ACT_Plugin.
+        private object _repository;
         private object _dataRepository;
         private MethodInfo _getPlayerMethod;
         private object _signatureManager;
@@ -44,9 +48,12 @@ namespace CraftZeroExtension.Events
         private ushort _lastOpcode;
         private CraftZeroEvent _lastEvent;
 
-        public CraftEvents(EventSource eventSource)
+        public bool Subscribed => _subscribed;
+
+        public CraftEvents(Action<CraftZeroEvent> onEvent, Action<string[]> onLogLine)
         {
-            _ce = eventSource;
+            _onEvent = onEvent;
+            _onLogLine = onLogLine;
             Attach();
         }
 
@@ -90,11 +97,12 @@ namespace CraftZeroExtension.Events
                                         _networkReceivedEvent = ev;
                                         _networkReceivedDelegate = del;
                                         _subscribed = true;
-                                        _ce.LogInfo("Subscribed to FFXIV_ACT_Plugin NetworkReceived (zero-opcode EventId=0x000A0001 matcher).");
+                                        Log.Info("Subscribed to FFXIV_ACT_Plugin NetworkReceived (zero-opcode EventId=0x000A0001 matcher).");
+                                        SubscribeLogLines(sub);
                                     }
                                     else
                                     {
-                                        _ce.LogWarning("Could not locate DataSubscription.NetworkReceived via reflection.");
+                                        Log.Warn("Could not locate DataSubscription.NetworkReceived via reflection.");
                                     }
                                     InitStatsReader(plugin);
                                 }
@@ -104,7 +112,7 @@ namespace CraftZeroExtension.Events
                     }
                     catch (Exception ex)
                     {
-                        _ce.LogWarning($"Waiting for FFXIV_ACT_Plugin: {ex.Message}");
+                        Log.Warn($"Waiting for FFXIV_ACT_Plugin: {ex.Message}");
                     }
 
                     Thread.Sleep(2000);
@@ -260,14 +268,45 @@ namespace CraftZeroExtension.Events
             }
             catch (Exception ex)
             {
-                _ce.LogError($"Parse error: {ex.Message}");
+                Log.Error($"Parse error: {ex.Message}");
             }
         }
 
-        [EventName("onCraftZeroEvent")]
-        public void OnCraftZeroEvent(CraftZeroEvent evt)
+        private void OnCraftZeroEvent(CraftZeroEvent evt)
         {
-            _ce.DispatchToJS(evt);
+            _onEvent(evt);
+        }
+
+        private void SubscribeLogLines(object sub)
+        {
+            var ev = sub.GetType().GetEvent("ParsedLogLine");
+            var method = GetType().GetMethod(nameof(OnParsedLogLine), BindingFlags.Instance | BindingFlags.NonPublic);
+            if (ev == null || method == null)
+            {
+                Log.Warn("Could not locate DataSubscription.ParsedLogLine via reflection.");
+                return;
+            }
+            var del = Delegate.CreateDelegate(ev.EventHandlerType, this, method);
+            ev.RemoveEventHandler(sub, del);
+            ev.AddEventHandler(sub, del);
+            _parsedLogLineEvent = ev;
+            _parsedLogLineDelegate = del;
+        }
+
+        // Network log lines in "21|timestamp|..." form.
+        private void OnParsedLogLine(uint sequence, int messageType, string message)
+        {
+            if (message == null || message.Length < 3 || message[2] != '|') return;
+            var type = message.Substring(0, 2);
+            if (type != "21" && type != "22" && type != "26" && type != "30") return;
+            try
+            {
+                _onLogLine(message.Split('|'));
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Log line handler error: {ex.Message}");
+            }
         }
 
         private void InitStatsReader(object plugin)
@@ -279,8 +318,12 @@ namespace CraftZeroExtension.Events
                 var repo = repoProp?.GetValue(plugin);
                 if (repo == null)
                 {
-                    _ce.LogWarning("Stats reader: DataRepository is null.");
+                    Log.Warn("Stats reader: DataRepository is null.");
                     return;
+                }
+                lock (_statsLock)
+                {
+                    _repository = repo;
                 }
 
                 var getPlayer = repo.GetType().GetMethod("GetPlayer", Flags);
@@ -291,7 +334,7 @@ namespace CraftZeroExtension.Events
 
                 if (getPlayer == null || sigMgr == null || readMem == null)
                 {
-                    _ce.LogWarning("Stats reader: missing internal FFXIV_ACT_Plugin reader handles.");
+                    Log.Warn("Stats reader: missing internal FFXIV_ACT_Plugin reader handles.");
                     return;
                 }
 
@@ -302,7 +345,7 @@ namespace CraftZeroExtension.Events
 
                 if (sigRead == null || sigPlayer == null || readBuf == null)
                 {
-                    _ce.LogWarning("Stats reader: missing Read/ReadBuffer methods.");
+                    Log.Warn("Stats reader: missing Read/ReadBuffer methods.");
                     return;
                 }
 
@@ -317,11 +360,11 @@ namespace CraftZeroExtension.Events
                     _readBufferMethod = readBuf;
                     _statsReaderReady = true;
                 }
-                _ce.LogInfo("Stats reader initialized (dynamic PlayerState Attributes[70/71/11] scan).");
+                Log.Info("Stats reader initialized (dynamic PlayerState Attributes[70/71/11] scan).");
             }
             catch (Exception ex)
             {
-                _ce.LogWarning($"Stats reader init failed: {ex.Message}");
+                Log.Warn($"Stats reader init failed: {ex.Message}");
             }
         }
 
@@ -444,6 +487,88 @@ namespace CraftZeroExtension.Events
             }
         }
 
+        // Reads the local player from FFXIV_ACT_Plugin's public IDataRepository via reflection,
+        // so the plugin does not bind to a specific FFXIV_ACT_Plugin.Common version.
+        public PlayerSnapshot GetPrimaryPlayer()
+        {
+            object repo;
+            lock (_statsLock)
+            {
+                repo = _repository;
+            }
+            if (repo == null) return null;
+            try
+            {
+                var repoType = repo.GetType();
+                var playerId = Convert.ToUInt32(repoType.GetMethod("GetCurrentPlayerID")?.Invoke(repo, null) ?? 0u);
+                if (playerId == 0) return null;
+                if (!(repoType.GetMethod("GetCombatantList")?.Invoke(repo, null) is System.Collections.IEnumerable list)) return null;
+
+                DateTime serverNow = DateTime.Now;
+                if (repoType.GetMethod("GetServerTimestamp")?.Invoke(repo, null) is DateTime ts && ts.Year > 2000)
+                {
+                    serverNow = ts;
+                }
+
+                foreach (var c in list)
+                {
+                    if (c == null || Convert.ToUInt32(Prop(c, "ID")) != playerId) continue;
+                    var snapshot = new PlayerSnapshot
+                    {
+                        Id = playerId,
+                        Name = Prop(c, "Name") as string ?? "",
+                        Job = Convert.ToInt32(Prop(c, "Job") ?? 0),
+                        Level = Convert.ToInt32(Prop(c, "Level") ?? 0),
+                        CurrentCp = Convert.ToInt32(Prop(c, "CurrentCP") ?? 0),
+                        MaxCp = Convert.ToInt32(Prop(c, "MaxCP") ?? 0),
+                    };
+                    if (c.GetType().GetField("NetworkBuffs")?.GetValue(c) is Array buffs)
+                    {
+                        snapshot.Buffs = new List<BuffSnapshot>();
+                        foreach (var b in buffs)
+                        {
+                            if (b == null) continue;
+                            int id = Convert.ToInt32(Prop(b, "BuffID") ?? 0);
+                            if (id <= 0) continue;
+                            double remaining = Convert.ToDouble(Prop(b, "Duration") ?? 0f);
+                            if (Prop(b, "Timestamp") is DateTime applied && applied.Year > 2000)
+                            {
+                                remaining -= (serverNow - applied).TotalSeconds;
+                            }
+                            snapshot.Buffs.Add(new BuffSnapshot
+                            {
+                                Id = id,
+                                Stack = Convert.ToInt32(Prop(b, "BuffExtra") ?? 0),
+                                Remaining = Math.Max(0, remaining),
+                            });
+                        }
+                    }
+                    return snapshot;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Combatant read failed: {ex.Message}");
+            }
+            return null;
+        }
+
+        private static object Prop(object obj, string name) => obj.GetType().GetProperty(name)?.GetValue(obj);
+
+        // Recipe ID of the most recent start packet, for steps seen without their start.
+        public uint LastStartRecipeId()
+        {
+            lock (_stateLock)
+            {
+                for (int i = _recentEvents.Count - 1; i >= 0; i--)
+                {
+                    var e = _recentEvents[i];
+                    if (e.kind == "start" && e.recipeId > 0) return e.recipeId;
+                }
+            }
+            return 0;
+        }
+
         public JObject GetStatsSnapshot()
         {
             var stats = ReadCraftingStats(out string reason);
@@ -487,6 +612,7 @@ namespace CraftZeroExtension.Events
                     try
                     {
                         _networkReceivedEvent.RemoveEventHandler(_dataSubscription, _networkReceivedDelegate);
+                        _parsedLogLineEvent?.RemoveEventHandler(_dataSubscription, _parsedLogLineDelegate);
                     }
                     catch
                     {
@@ -499,10 +625,8 @@ namespace CraftZeroExtension.Events
         }
     }
 
-    public sealed class CraftZeroEvent : JSEvent
+    public sealed class CraftZeroEvent
     {
-        public string EventName() => "onCraftZeroEvent";
-
         public long epoch;
         public uint actorId;
         public ushort opcode;
@@ -540,6 +664,24 @@ namespace CraftZeroExtension.Events
         public int maxCp;
     }
 
+    public sealed class PlayerSnapshot
+    {
+        public uint Id;
+        public string Name;
+        public int Job;
+        public int Level;
+        public int CurrentCp;
+        public int MaxCp;
+        // Null when FFXIV_ACT_Plugin exposes no buff list for the player.
+        public List<BuffSnapshot> Buffs;
+    }
+
+    public struct BuffSnapshot
+    {
+        public int Id;
+        public int Stack;
+        public double Remaining;
+    }
     public sealed class CraftingStats
     {
         public bool ok;

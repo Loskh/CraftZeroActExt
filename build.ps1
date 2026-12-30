@@ -43,9 +43,6 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 foreach ($name in "CraftZeroExtension.dll", "craftzero_inference.dll", "raphael_catalog.json") {
     Copy-Item -Force (Join-Path $bin $name) $OutDir
 }
-$overlayOut = Join-Path $OutDir "overlay"
-New-Item -ItemType Directory -Force -Path $overlayOut | Out-Null
-Copy-Item -Force (Join-Path $PSScriptRoot "overlay\*") $overlayOut
 # The plugin loads the single .safetensors file in its folder, whatever its name.
 if ($Model) {
     Get-ChildItem -Path $OutDir -Filter "*.safetensors" | Remove-Item -Force

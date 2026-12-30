@@ -1,99 +1,141 @@
 using Advanced_Combat_Tracker;
-using RainbowMage.OverlayPlugin;
+using CraftZeroExtension.Events;
+using CraftZeroExtension.Helper;
 using System;
-using System.Collections.Generic;
-using System.Reflection;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace CraftZeroExtension
 {
-    public class CraftZeroExtension : IActPluginV1, IOverlayAddonV2
+    public class CraftZeroExtension : IActPluginV1
     {
-        public string pluginPath = "";
-        private static readonly object InitLock = new object();
-        private static EventSource _eventSource;
-        private static TinyIoCContainer _container;
-        private static Registry _registry;
+        private Label _statusLabel;
+        private HelperSettings _settings;
+        private NativeInference _native;
+        private WebAssets _web;
+        private CraftEvents _events;
+        private CraftAdvisor _advisor;
+        private HelperForm _form;
 
+        // ACT calls this on its UI thread.
         public void InitPlugin(TabPage pluginScreenSpace, Label pluginStatusText)
         {
-            pluginStatusText.Text = "Ready.";
-
-            if (pluginScreenSpace?.Parent is TabControl tabControl)
+            _statusLabel = pluginStatusText;
+            try
             {
-                tabControl.TabPages.Remove(pluginScreenSpace);
+                _settings = HelperSettings.Load();
+                _native = new NativeInference();
+                _web = new WebAssets();
+                _events = new CraftEvents(OnCraftEvent, OnLogLine);
+                _advisor = new CraftAdvisor(_events, _native, _web, _settings);
+                _form = new HelperForm(_advisor, _web);
+                // Create the handle now so packet threads can marshal onto the UI thread.
+                var handle = _form.Handle;
+                BuildTab(pluginScreenSpace);
+                _form.UpdateVisibility();
+                _ = _advisor.CheckHealthAsync();
+                pluginStatusText.Text = "Ready.";
             }
-
-            foreach (var plugin in ActGlobals.oFormActMain.ActPlugins)
+            catch (Exception ex)
             {
-                if (plugin.pluginObj == this)
-                {
-                    pluginPath = plugin.pluginFile.FullName;
-                    break;
-                }
+                Log.Error($"Init failed: {ex}");
+                pluginStatusText.Text = $"Init failed: {ex.Message}";
             }
-
-            Init();
         }
 
         public void DeInitPlugin()
         {
-            lock (InitLock)
+            try
             {
-                try
-                {
-                    if (_eventSource != null)
-                    {
-                        _eventSource.Dispose();
-                    }
-
-                    if (_registry != null)
-                    {
-                        var fieldInfo = typeof(Registry).GetField("_eventSources", BindingFlags.Instance | BindingFlags.NonPublic);
-                        if (fieldInfo?.GetValue(_registry) is List<IEventSource> list && _eventSource != null)
-                        {
-                            list.Remove(_eventSource);
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore teardown errors during ACT shutdown.
-                }
-                finally
-                {
-                    _eventSource = null;
-                }
+                _events?.Dispose();
+                _form?.Dispose();
+                _native?.Dispose();
+                _web?.Dispose();
+                _settings?.Save();
+            }
+            catch
+            {
+                // Ignore teardown errors during ACT shutdown.
+            }
+            finally
+            {
+                _events = null;
+                _form = null;
+                _native = null;
+                _web = null;
+                if (_statusLabel != null) _statusLabel.Text = "Stopped.";
             }
         }
 
-        public void Init()
+        private void OnUi(Action action)
         {
-            lock (InitLock)
+            var form = _form;
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
+            try
             {
-                if (_eventSource != null)
-                {
-                    return;
-                }
-
-                _container = Registry.GetContainer();
-                _registry = _container?.Resolve<Registry>();
-                if (_registry == null)
-                {
-                    return;
-                }
-
-                foreach (var existing in _registry.EventSources)
-                {
-                    if (existing != null && existing.Name == "CraftZeroExtension")
-                    {
-                        return;
-                    }
-                }
-
-                _eventSource = new EventSource(_container);
-                _registry.StartEventSource(_eventSource);
+                form.BeginInvoke(action);
             }
+            catch (InvalidOperationException)
+            {
+                // The window closed while a packet was in flight.
+            }
+        }
+
+        private void OnCraftEvent(CraftZeroEvent evt)
+        {
+            OnUi(() =>
+            {
+                if (evt.kind == "start") _form?.OnCraftStart();
+                _advisor?.OnCraftEvent(evt);
+            });
+        }
+
+        private void OnLogLine(string[] line)
+        {
+            OnUi(() => _advisor?.OnLogLine(line));
+        }
+
+        private void BuildTab(TabPage page)
+        {
+            if (page == null) return;
+            page.Text = "CraftZero";
+            var panel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Padding = new Padding(12),
+                AutoScroll = true,
+            };
+            var show = new CheckBox { Text = "显示 CraftZero 窗口", AutoSize = true, Checked = _settings.ShowWindow };
+            var onlyCrafting = new CheckBox { Text = "仅在制作时显示", AutoSize = true, Checked = _settings.OnlyWhenCrafting };
+            var reset = new Button { Text = "显示并重置窗口位置", AutoSize = true, Margin = new Padding(3, 8, 3, 3) };
+            var hint = new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(520, 0),
+                Margin = new Padding(3, 12, 3, 3),
+                Text = "窗口可拖动。开始制作后显示下一步建议，标题栏的 ⚙ 打开设置与调试信息。\n" +
+                       "需要 FFXIV_ACT_Plugin，不再需要 OverlayPlugin 悬浮窗。",
+            };
+            show.CheckedChanged += (s, e) =>
+            {
+                _settings.ShowWindow = show.Checked;
+                _settings.Save();
+                _form?.UpdateVisibility();
+            };
+            onlyCrafting.CheckedChanged += (s, e) =>
+            {
+                _settings.OnlyWhenCrafting = onlyCrafting.Checked;
+                _settings.Save();
+                _form?.UpdateVisibility();
+            };
+            reset.Click += (s, e) => _form?.ResetPosition();
+            panel.Controls.Add(show);
+            panel.Controls.Add(onlyCrafting);
+            panel.Controls.Add(reset);
+            panel.Controls.Add(hint);
+            page.Controls.Add(panel);
         }
     }
 }
