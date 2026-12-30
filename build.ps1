@@ -4,7 +4,7 @@
 .PARAMETER CraftZeroDir
     CraftZero checkout that provides craftzero_inference.dll and the C# binding.
 .PARAMETER Model
-    craftzero-v2-1230.safetensors to bundle. Optional; the plugin needs it next to its DLL.
+    Release .safetensors weights to bundle. Optional; the plugin needs exactly one next to its DLL.
 .PARAMETER ActDir
     ACT install that provides the reference assemblies.
 #>
@@ -46,9 +46,11 @@ foreach ($name in "CraftZeroExtension.dll", "craftzero_inference.dll", "raphael_
 $overlayOut = Join-Path $OutDir "overlay"
 New-Item -ItemType Directory -Force -Path $overlayOut | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot "overlay\*") $overlayOut
+# The plugin loads the single .safetensors file in its folder, whatever its name.
 if ($Model) {
-    Copy-Item -Force $Model (Join-Path $OutDir "craftzero-v2-1230.safetensors")
-} elseif (-not (Test-Path (Join-Path $OutDir "craftzero-v2-1230.safetensors"))) {
-    Write-Warning "No model bundled. Copy craftzero-v2-1230.safetensors into $OutDir."
+    Get-ChildItem -Path $OutDir -Filter "*.safetensors" | Remove-Item -Force
+    Copy-Item -Force $Model $OutDir
+} elseif (-not (Get-ChildItem -Path $OutDir -Filter "*.safetensors")) {
+    Write-Warning "No model bundled. Copy the release .safetensors file into $OutDir."
 }
 Write-Host "Plugin ready in $OutDir" -ForegroundColor Green

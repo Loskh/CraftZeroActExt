@@ -13,7 +13,6 @@ namespace CraftZeroExtension
     // on a worker, with a bounded number of outstanding results for disconnected overlays.
     internal sealed class NativeInference : IDisposable
     {
-        internal const string ModelFile = "craftzero-v2-1230.safetensors";
         internal const string CatalogFile = "raphael_catalog.json";
 
         private readonly Dictionary<string, Task<JObject>> _pending = new Dictionary<string, Task<JObject>>();
@@ -78,9 +77,12 @@ namespace CraftZeroExtension
         private Inference Create()
         {
             var dir = Path.GetDirectoryName(typeof(NativeInference).Assembly.Location);
-            var model = Path.Combine(dir, ModelFile);
-            if (!File.Exists(model))
-                throw new FileNotFoundException("CraftZero weights not found next to the plugin", model);
+            // Exactly one weights file ships with the plugin; its name is not fixed.
+            var models = Directory.GetFiles(dir, "*.safetensors");
+            if (models.Length != 1)
+                throw new FileNotFoundException(
+                    $"Expected one .safetensors file next to the plugin, found {models.Length}", dir);
+            var model = models[0];
             var options = new JObject { ["model"] = model, ["table_free"] = true };
             var catalog = Path.Combine(dir, CatalogFile);
             if (File.Exists(catalog)) options["catalog"] = catalog;
