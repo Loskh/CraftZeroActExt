@@ -17,23 +17,46 @@ namespace CraftZeroExtension
         private Task _tail = Task.CompletedTask;
         private Inference _engine;
         private string _model;
+        private string _modelSha256 = "";
+        private string _traceOptions = "{}";
+        private SolveTrace _trace;
+        private (string Root, string CraftId) _traced;
+        private volatile string _traceDirectory;
+        private volatile int _traceKeep = SolveTrace.DefaultKeep;
         private volatile bool _closed;
+
+        // Null turns the solve trace off. While on, each craft resets the engine and starts its own
+        // file, so every file can be replayed on its own.
+        public string TraceDirectory
+        {
+            get => _traceDirectory;
+            set => _traceDirectory = value;
+        }
+
+        // Most trace files to keep, including the current one. Applies when the next file starts.
+        public int TraceKeep
+        {
+            get => _traceKeep;
+            set => _traceKeep = Math.Max(1, Math.Min(SolveTrace.MaxKeep, value));
+        }
 
         public Task<JObject> RunAsync(string operation, JObject payload)
         {
             if (operation != "health" && operation != "lookup" && operation != "advise")
                 throw new ArgumentException("Unknown operation", nameof(operation));
             var json = payload?.ToString(Formatting.None) ?? "{}";
+            var craftId = (string)payload?["craft_id"];
+            var recipeId = (int?)payload?["recipe"]?["recipe_id"] ?? 0;
             lock (_lock)
             {
                 if (_closed) return Task.FromException<JObject>(new ObjectDisposedException(nameof(NativeInference)));
-                var task = _tail.ContinueWith(_ => Run(operation, json), TaskScheduler.Default);
+                var task = _tail.ContinueWith(_ => Run(operation, json, craftId, recipeId), TaskScheduler.Default);
                 _tail = task;
                 return task;
             }
         }
 
-        private JObject Run(string operation, string payload)
+        private JObject Run(string operation, string payload, string craftId, int recipeId)
         {
             if (_closed) throw new ObjectDisposedException(nameof(NativeInference));
             if (_engine == null) _engine = Create();
@@ -49,9 +72,44 @@ namespace CraftZeroExtension
                         ["max_steps"] = info["max_steps"],
                     };
                 case "lookup":
+                    // Reads the catalog only. It never touches search state, so it is not traced.
                     return JObject.Parse(_engine.LookupJson(payload));
                 default:
-                    return JObject.Parse(_engine.AdviseJson(payload));
+                    PrepareTrace(craftId ?? "", recipeId);
+                    string result;
+                    try
+                    {
+                        result = _engine.AdviseJson(payload);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        _trace?.Advise(payload, null, ex.Message);
+                        throw;
+                    }
+                    _trace?.Advise(payload, result, null);
+                    return JObject.Parse(result);
+            }
+        }
+
+        // Worker only. A trace must begin on a fresh engine state; cz_reset keeps the loaded model.
+        private void PrepareTrace(string craftId, int recipeId)
+        {
+            var root = _traceDirectory;
+            var wanted = root == null ? default((string, string)) : (root, craftId);
+            if (wanted == _traced) return;
+            _trace?.Dispose();
+            _trace = null;
+            _traced = wanted;
+            if (root == null) return;
+            _engine.Reset();
+            try
+            {
+                _trace = new SolveTrace(root, craftId, recipeId, Path.GetFileName(_model), _modelSha256, _traceOptions, _traceKeep);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // An unwritable trace folder only loses the trace, never the advice.
+                Log.Warn($"Solve trace unavailable: {ex.Message}");
             }
         }
 
@@ -65,11 +123,16 @@ namespace CraftZeroExtension
                 throw new FileNotFoundException(
                     $"Expected one .safetensors file next to the plugin, found {models.Length}", dir);
             var model = models[0];
-            var options = new JObject { ["model"] = model, ["table_free"] = true };
+            // Paths are machine-specific and stay out of the trace.
+            var portable = new JObject { ["table_free"] = true };
+            var options = (JObject)portable.DeepClone();
+            options["model"] = model;
             var catalog = Path.Combine(dir, CatalogFile);
             if (File.Exists(catalog)) options["catalog"] = catalog;
             var engine = Inference.FromOptionsJson(options.ToString(Formatting.None));
             _model = model;
+            _modelSha256 = (string)JObject.Parse(engine.InfoJson())["model"]?["sha256"] ?? "";
+            _traceOptions = portable.ToString(Formatting.None);
             return engine;
         }
 
@@ -79,7 +142,11 @@ namespace CraftZeroExtension
             {
                 if (_closed) return;
                 _closed = true;
-                _tail.ContinueWith(_ => _engine?.Dispose(), TaskScheduler.Default);
+                _tail.ContinueWith(_ =>
+                {
+                    _trace?.Dispose();
+                    _engine?.Dispose();
+                }, TaskScheduler.Default);
             }
         }
     }
