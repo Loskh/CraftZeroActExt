@@ -9,8 +9,6 @@
   const COLLECTABLE_CACHE_KEY = "craftzero_collectable_cache_v1";
 
   const DEFAULT_SETTINGS = {
-    serverUrl: inferDefaultServerUrl(),
-    native: false,
     sims: 512,
     useSpecialist: false,
     useStellarSteadyHand: false,
@@ -24,17 +22,6 @@
       splendorous_buff: false,
     },
   };
-
-  function inferDefaultServerUrl() {
-    try {
-      if (window.location.protocol === "http:" || window.location.protocol === "https:") {
-        return window.location.origin;
-      }
-    } catch {
-      // Ignore.
-    }
-    return "http://127.0.0.1:8765";
-  }
 
   function cloneDefaults() {
     return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -177,8 +164,6 @@
 
   const elCfgSims = document.getElementById("cfg-sims");
   const elCfgStellarCharges = document.getElementById("cfg-stellar-charges");
-  const elCfgNative = document.getElementById("cfg-native");
-  const elCfgServerUrl = document.getElementById("cfg-server-url");
   const elCfgManip = document.getElementById("cfg-manipulation");
   const elCfgSplend = document.getElementById("cfg-splendorous");
 
@@ -412,17 +397,10 @@
 
     elCfgSims.value = settings.sims;
     elCfgStellarCharges.value = settings.defaultStellarCharges;
-    elCfgNative.checked = settings.native;
-    elCfgServerUrl.disabled = settings.native;
-    elCfgServerUrl.value = settings.serverUrl;
 
     const jobName = Data.JOB_NAMES[currentJobId] || `Job ${currentJobId}`;
     setBadge(elStatusJob, `职业: ${jobName}`, Data.JOB_NAMES[currentJobId] ? "ok" : "");
     syncLiveStatsUI();
-  }
-
-  function getServerBaseUrl() {
-    return (settings.serverUrl || "http://127.0.0.1:8765").trim().replace(/\/+$/, "");
   }
 
   async function nativeCall(operation, payload, signal) {
@@ -441,37 +419,18 @@
 
   async function checkServerHealth() {
     elStatusServer.title = "";
-    if (settings.native) {
-      try {
-        const data = await nativeCall("health", {});
-        if (!settings.native) return false;
-        serverOnline = data.status === "ok";
-        setBadge(elStatusServer, serverOnline ? "DLL: 在线" : "DLL: 离线", serverOnline ? "ok" : "err");
-        return serverOnline;
-      } catch (err) {
-        if (!settings.native) return false;
-        serverOnline = false;
-        elStatusServer.title = err.message;
-        setBadge(elStatusServer, "DLL: 不可用", "err");
-        return false;
-      }
-    }
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 1500);
-      const resp = await fetch(`${getServerBaseUrl()}/health`, { signal: controller.signal });
-      clearTimeout(t);
-      if (resp.ok) {
-        serverOnline = true;
-        setBadge(elStatusServer, "服务: 在线", "ok");
-        return true;
-      }
-    } catch {
-      // Offline.
+      const data = await nativeCall("health", {});
+      serverOnline = data.status === "ok";
+      if (data.model) elStatusServer.title = data.model;
+      setBadge(elStatusServer, serverOnline ? "DLL: 在线" : "DLL: 恢复中", serverOnline ? "ok" : "err");
+      return serverOnline;
+    } catch (err) {
+      serverOnline = false;
+      elStatusServer.title = err.message;
+      setBadge(elStatusServer, "DLL: 不可用", "err");
+      return false;
     }
-    serverOnline = false;
-    setBadge(elStatusServer, "服务: 离线", "err");
-    return false;
   }
 
   function parseCombatantEffects(combatant) {
@@ -789,27 +748,10 @@
     const signal = adviseAbort.signal;
 
     try {
-      let data;
-      if (settings.native) {
-        data = await nativeCall("advise", payload, signal);
-      } else {
-        const resp = await fetch(`${getServerBaseUrl()}/advise`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal,
-        });
-        if (!resp.ok) {
-          serverOnline = resp.status < 500;
-          setBadge(elStatusServer, `服务: HTTP ${resp.status}`, "err");
-          renderError(`请求错误 ${resp.status}`);
-          return;
-        }
-        data = await resp.json();
-      }
+      const data = await nativeCall("advise", payload, signal);
       if (signal.aborted) return;
       serverOnline = true;
-      setBadge(elStatusServer, `${settings.native ? "DLL" : "服务"}: ${Math.round(data.elapsed_ms || 0)}ms`, "ok");
+      setBadge(elStatusServer, `DLL: ${Math.round(data.elapsed_ms || 0)}ms`, "ok");
 
       if (data.terminal || data.action === null || data.action === undefined) {
         renderDone(Boolean(data.can_finish));
@@ -819,12 +761,9 @@
     } catch (err) {
       if (signal.aborted || err?.name === "AbortError") return;
       serverOnline = false;
-      setBadge(elStatusServer, "服务: 离线", "err");
-      if (settings.native) {
-        setBadge(elStatusServer, "DLL: 错误", "err");
-        elStatusServer.title = err.message;
-      }
-      renderError(settings.native ? "本地推理失败" : "服务未连接");
+      setBadge(elStatusServer, "DLL: 错误", "err");
+      elStatusServer.title = err.message;
+      renderError("本地推理失败");
     }
   }
 
@@ -1087,14 +1026,8 @@
     if (!recipeId || recipeId <= 0) return null;
     try {
       const levelParam = currentLevel > 0 ? currentLevel : 100;
-      if (settings.native) {
-        const data = await nativeCall("lookup", { recipe_id: Number(recipeId), level: Number(levelParam) });
-        return data.matches?.[0] || null;
-      }
-      const resp = await fetch(`${getServerBaseUrl()}/recipes/lookup?recipe_id=${recipeId}&level=${levelParam}`);
-      if (!resp.ok) return null;
-      const data = await resp.json();
-      if (data.matches && data.matches.length > 0) return data.matches[0];
+      const data = await nativeCall("lookup", { recipe_id: Number(recipeId), level: Number(levelParam) });
+      return data.matches?.[0] || null;
     } catch {
       // Ignore.
     }
@@ -1362,19 +1295,6 @@
       settings.defaultStellarCharges = Math.min(4, Math.max(1, Number(elCfgStellarCharges.value) || 1));
       saveSettings();
       triggerRecompute();
-    });
-    elCfgNative.addEventListener("change", () => {
-      adviseAbort?.abort();
-      settings.native = elCfgNative.checked;
-      elCfgServerUrl.disabled = settings.native;
-      saveSettings();
-      checkServerHealth();
-      triggerRecompute();
-    });
-    elCfgServerUrl.addEventListener("change", () => {
-      settings.serverUrl = elCfgServerUrl.value.trim() || "http://127.0.0.1:8765";
-      saveSettings();
-      checkServerHealth();
     });
 
     if (elBtnCopyDebug) {

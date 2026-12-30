@@ -8,16 +8,18 @@ using Newtonsoft.Json.Linq;
 
 namespace CraftZeroExtension
 {
+    // Calls the CraftZero core library in-process (craftzero_inference.dll).
     // OverlayPlugin handlers are synchronous. Keep model loading and ordered live requests
     // on a worker, with a bounded number of outstanding results for disconnected overlays.
     internal sealed class NativeInference : IDisposable
     {
+        internal const string ModelFile = "v2r_xp04_nj025_750.safetensors";
+        internal const string CatalogFile = "raphael_catalog.json";
+
         private readonly Dictionary<string, Task<JObject>> _pending = new Dictionary<string, Task<JObject>>();
         private Task _tail = Task.CompletedTask;
         private Inference _engine;
-        private Task<string> _update;
-        private string _modelPath;
-        private string _craftId;
+        private string _model;
         private volatile bool _closed;
 
         public JObject Submit(JObject message)
@@ -51,55 +53,40 @@ namespace CraftZeroExtension
             if (_closed) return Error("Plugin stopped");
             try
             {
-                var dir = Path.GetDirectoryName(typeof(NativeInference).Assembly.Location);
-                var bundled = Path.Combine(dir, "exit44_soup.safetensors");
-                if (_engine == null)
+                if (_engine == null) _engine = Create();
+                switch (operation)
                 {
-                    var updates = new ModelUpdates(bundled);
-                    var local = updates.LocalPath();
-                    if (!File.Exists(local)) local = updates.UpdateAsync().GetAwaiter().GetResult();
-                    try { SwitchModel(dir, local); }
-                    catch (InvalidOperationException) when (local != bundled && File.Exists(bundled))
-                    {
-                        SwitchModel(dir, bundled);
-                    }
-                    _update = Task.Run(async () =>
-                    {
-                        try { return await updates.UpdateAsync().ConfigureAwait(false); }
-                        catch (Exception) { return null; } // Offline or another host is updating.
-                    });
-                }
-                if (operation == "health") return new JObject { ["status"] = "ok", ["model"] = Path.GetFileName(_modelPath) };
-                if (operation == "advise")
-                {
-                    var craftId = (string)JObject.Parse(payload)["craft_id"];
-                    if (!string.IsNullOrEmpty(craftId) && craftId != _craftId &&
-                        _update?.Status == TaskStatus.RanToCompletion)
-                    {
-                        var next = _update.Result;
-                        _update = null;
-                        if (next != null && next != _modelPath)
+                    case "health":
+                        var info = JObject.Parse(_engine.InfoJson());
+                        return new JObject
                         {
-                            try { SwitchModel(dir, next); }
-                            catch (InvalidOperationException) { /* Continue with the loaded model. */ }
-                        }
-                    }
-                    _craftId = craftId;
+                            ["status"] = info["status"],
+                            ["model"] = Path.GetFileName(_model),
+                            ["table_free"] = info["options"]?["table_free"],
+                            ["max_steps"] = info["max_steps"],
+                        };
+                    case "lookup":
+                        return JObject.Parse(_engine.LookupJson(payload));
+                    default:
+                        return JObject.Parse(_engine.AdviseJson(payload));
                 }
-                return JObject.Parse(operation == "lookup" ? _engine.LookupJson(payload) : _engine.AdviseJson(payload));
             }
             catch (Exception ex) { return Error(ex.Message); }
         }
 
-        private void SwitchModel(string dir, string model)
+        // The weights, catalog and native library ship next to the plugin assembly.
+        private Inference Create()
         {
-            var next = new Inference(model, Path.Combine(dir, "raphael_catalog.json"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "CraftZero", "cache", "solver"));
-            var previous = _engine;
-            _engine = next;
-            _modelPath = model;
-            previous?.Dispose();
+            var dir = Path.GetDirectoryName(typeof(NativeInference).Assembly.Location);
+            var model = Path.Combine(dir, ModelFile);
+            if (!File.Exists(model))
+                throw new FileNotFoundException("CraftZero weights not found next to the plugin", model);
+            var options = new JObject { ["model"] = model, ["table_free"] = true };
+            var catalog = Path.Combine(dir, CatalogFile);
+            if (File.Exists(catalog)) options["catalog"] = catalog;
+            var engine = Inference.FromOptionsJson(options.ToString(Formatting.None));
+            _model = model;
+            return engine;
         }
 
         public JObject Poll(JObject message)

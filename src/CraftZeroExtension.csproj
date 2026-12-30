@@ -6,17 +6,17 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DisableImplicitNamespaceImports>true</DisableImplicitNamespaceImports>
     <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
-    <Version>1.1.1</Version>
+    <Version>2.0.0</Version>
     <AssemblyName>CraftZeroExtension</AssemblyName>
     <RootNamespace>CraftZeroExtension</RootNamespace>
     <ActDir Condition="'$(ActDir)' == ''">D:\Games\FFXIV_Utils\ACT</ActDir>
+    <!-- CraftZero core library checkout. Default: a sibling CraftZero-Public-release folder. -->
+    <CraftZeroDir Condition="'$(CraftZeroDir)' == ''">$(MSBuildThisFileDirectory)..\..\CraftZero-Public-release</CraftZeroDir>
+    <CraftZeroNative Condition="'$(CraftZeroNative)' == ''">$(CraftZeroDir)\inference\target\release\craftzero_inference.dll</CraftZeroNative>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../inference/bindings/CraftZero.cs" Link="CraftZero.cs" />
-    <Compile Include="../inference/bindings/ModelUpdates.cs" Link="ModelUpdates.cs" />
-    <Reference Include="System.Net.Http" />
-    <Reference Include="System.Runtime.Serialization" />
+    <Compile Include="$(CraftZeroDir)\inference\bindings\CraftZero.cs" Link="CraftZero.cs" />
     <Reference Include="Advanced Combat Tracker">
       <HintPath>$(ActDir)\DLibs\Advanced Combat Tracker.dll</HintPath>
       <Private>false</Private>
@@ -35,5 +35,20 @@
     </Reference>
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
+
+  <!-- The plugin loads craftzero_inference.dll from its own folder. -->
+  <ItemGroup Condition="Exists('$(CraftZeroNative)')">
+    <None Include="$(CraftZeroNative)" Link="craftzero_inference.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(CraftZeroDir)\data\raphael_catalog.json')">
+    <None Include="$(CraftZeroDir)\data\raphael_catalog.json" Link="raphael_catalog.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckCraftZero" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(CraftZeroDir)\inference\bindings\CraftZero.cs')"
+           Text="CraftZero not found at '$(CraftZeroDir)'. Pass -p:CraftZeroDir=&lt;CraftZero checkout&gt;." />
+    <Warning Condition="!Exists('$(CraftZeroNative)')"
+             Text="craftzero_inference.dll not found at '$(CraftZeroNative)'. Run build.ps1 or build the core library first." />
+  </Target>
 
 </Project>
