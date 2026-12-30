@@ -14,6 +14,7 @@ namespace CraftZeroExtension
         internal const string CatalogFile = "raphael_catalog.json";
 
         private readonly object _lock = new object();
+        private readonly string _directory;
         private Task _tail = Task.CompletedTask;
         private Inference _engine;
         private string _model;
@@ -24,6 +25,13 @@ namespace CraftZeroExtension
         private volatile string _traceDirectory;
         private volatile int _traceKeep = SolveTrace.DefaultKeep;
         private volatile bool _closed;
+
+        // ACT loads plugins from a byte array (Assembly.Location is empty), so the
+        // plugin folder must be supplied by the caller.
+        public NativeInference(string directory)
+        {
+            _directory = string.IsNullOrEmpty(directory) ? AppDomain.CurrentDomain.BaseDirectory : directory;
+        }
 
         // Null turns the solve trace off. While on, each craft resets the engine and starts its own
         // file, so every file can be replayed on its own.
@@ -116,7 +124,7 @@ namespace CraftZeroExtension
         // The weights, catalog and native library ship next to the plugin assembly.
         private Inference Create()
         {
-            var dir = Path.GetDirectoryName(typeof(NativeInference).Assembly.Location);
+            var dir = _directory;
             // Exactly one weights file ships with the plugin; its name is not fixed.
             var models = Directory.GetFiles(dir, "*.safetensors");
             if (models.Length != 1)
@@ -129,6 +137,7 @@ namespace CraftZeroExtension
             options["model"] = model;
             var catalog = Path.Combine(dir, CatalogFile);
             if (File.Exists(catalog)) options["catalog"] = catalog;
+            Inference.LibraryDirectory = dir;
             var engine = Inference.FromOptionsJson(options.ToString(Formatting.None));
             _model = model;
             _modelSha256 = (string)JObject.Parse(engine.InfoJson())["model"]?["sha256"] ?? "";
